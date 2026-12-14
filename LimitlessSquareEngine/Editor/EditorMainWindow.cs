@@ -271,6 +271,7 @@ namespace LimitlessSquareEngine.Editor
                 StopPlayback();
                 ResetSceneHostNavigationState();
                 DisposeAssetPreviewCache();
+                DisposeRenderViewer();
             };
 
             LeftDockSlot.Content = CreatePlaceholder("未加载场景或画布");
@@ -1402,6 +1403,7 @@ namespace LimitlessSquareEngine.Editor
                 ClearSceneTreeSelection(items);
 
             RightDockSlot.Content = CreatePlaceholder("未选中文件或节点");
+            UpdateRenderViewer(null, true);
         }
 
         private void ResetSceneHostNavigationState()
@@ -1722,7 +1724,7 @@ namespace LimitlessSquareEngine.Editor
 
             Control leftPanel = CreateSceneTreeDockContainer();
             Control scenePanel = CreateDockContainer("场景/画布", CreateSceneHostContent());
-            Control rightPanel = CreateDockContainer("查看器", RightDockSlot);
+            Control rightPanel = CreateRightDockWorkspace();
             Control bottomPanel = CreateBottomWorkspace();
 
             Grid.SetColumn(leftPanel, 0);
@@ -3135,10 +3137,12 @@ namespace LimitlessSquareEngine.Editor
                             ("最后修改", directoryInfo.Exists ? directoryInfo.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss") : "-")
                         });
 
+                    UpdateRenderViewer(null, true);
                     return;
                 }
 
                 RightDockSlot.Content = CreateResourceViewerContent(path);
+                UpdateRenderViewer(path, false);
             }
             catch (Exception ex)
             {
@@ -3149,12 +3153,15 @@ namespace LimitlessSquareEngine.Editor
                         ("路径", path),
                         ("错误", ex.Message)
                     });
+
+                UpdateRenderViewer(null, true);
             }
         }
 
         private void ShowSceneObjectInspector(SceneObject obj)
         {
             RightDockSlot.Content = CreateSceneObjectInspector(obj);
+            UpdateRenderViewer(null, true);
         }
 
         private Control CreateSceneObjectInspector(SceneObject obj)
@@ -4954,6 +4961,7 @@ namespace LimitlessSquareEngine.Editor
             string fullDirectoryPath = Path.GetFullPath(directoryPath);
             _currentResourceDirectoryPath = fullDirectoryPath;
             _selectedResourceItemState = null;
+            UpdateRenderViewer(null, true);
 
             string[] directories;
             string[] files;
@@ -5400,6 +5408,7 @@ namespace LimitlessSquareEngine.Editor
                 UpdateResourceItemVisual(previous);
 
             RightDockSlot.Content = CreatePlaceholder("未选中文件或节点");
+            UpdateRenderViewer(null, true);
             UpdateAnimationMenuItems();
         }
 
@@ -6993,6 +7002,7 @@ void main()
                 ClearSelectedSceneObjectState();
                 LeftDockSlot.Content = BuildSceneTreeControl(_currentTreeScene);
                 RightDockSlot.Content = CreatePlaceholder("未选中文件或节点");
+                UpdateRenderViewer(null, true);
 
                 EditorHostBridge.ReloadSceneById(EditorPreviewSceneId);
                 ApplyPreviewCameraEditorStateToRuntime();
@@ -7477,6 +7487,7 @@ void main()
 
             ClearSelectedSceneObjectState();
             RightDockSlot.Content = CreatePlaceholder("未选中文件或节点");
+            UpdateRenderViewer(null, true);
 
             PersistSceneObjectChanges(target, true);
         }
@@ -12662,6 +12673,9 @@ void main()
                     File.WriteAllText(path, root.ToJsonString(SceneJsonWriteOptions), Encoding.UTF8);
                     EditorHostBridge.SetAssetRootAndReloadAssets(ResolveSceneAssetRoot(path));
                     RightDockSlot.Content = CreateMaterialAssetViewer(path);
+
+                    if (!string.IsNullOrWhiteSpace(_renderViewerPath) && PathsEqual(_renderViewerPath, path))
+                        UpdateRenderViewer(path, false);
                 }
                 catch (Exception ex)
                 {
@@ -12998,6 +13012,9 @@ void main()
                     {
                         SaveAnimationClipFile(path, clip);
                         EditorHostBridge.RegisterAnimationClip(BuildAnimationAssetKey(path), clip);
+
+                        if (!string.IsNullOrWhiteSpace(_renderViewerPath) && PathsEqual(_renderViewerPath, path))
+                            UpdateRenderViewer(path, false);
                     }
                     catch (Exception ex)
                     {

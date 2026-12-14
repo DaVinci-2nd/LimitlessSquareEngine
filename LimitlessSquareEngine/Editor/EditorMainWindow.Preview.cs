@@ -75,7 +75,7 @@ namespace LimitlessSquareEngine.Editor
                     _assetPreviewRequestedAssetRoot = assetRootPath;
                 }
 
-                EditorHostBridge.QueueAssetPreview(CreateAssetPreviewRequest(fullPath, kind, size, requestKey));
+                EditorHostBridge.QueueAssetPreview(CreateAssetPreviewRequest(fullPath, kind, size, size, requestKey));
                 _assetPreviewPendingKeys.Add(requestKey);
             }
             catch (Exception ex)
@@ -90,73 +90,78 @@ namespace LimitlessSquareEngine.Editor
         private EditorHostBridge.AssetPreviewRequest CreateAssetPreviewRequest(
             string fullPath,
             EditorHostBridge.AssetPreviewKind kind,
-            int size,
-            string requestKey)
+            int width,
+            int height,
+            string requestKey,
+            double? viewYawDegrees = null,
+            double? viewPitchDegrees = null,
+            double? viewZoom = null,
+            double? animationTimeSeconds = null,
+            string viewerSessionKey = "",
+            int sequence = 0,
+            string? avatarMeshKeyOverride = null)
         {
             string assetRootPath = ResolveSceneAssetRoot(fullPath);
             string assetRelativeKey = Path.GetRelativePath(assetRootPath, fullPath).Replace('\\', '/');
+            string materialKey = string.Empty;
+            string assetFilePath = string.Empty;
+            string avatarMeshKey = string.Empty;
 
             switch (kind)
             {
                 case EditorHostBridge.AssetPreviewKind.Material:
-                    {
-                        string materialKey = assetRelativeKey.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-                            ? assetRelativeKey[..^5]
-                            : assetRelativeKey;
-
-                        return new EditorHostBridge.AssetPreviewRequest
-                        {
-                            RequestKey = requestKey,
-                            Kind = kind,
-                            MaterialKey = materialKey,
-                            Width = size,
-                            Height = size
-                        };
-                    }
+                    materialKey = assetRelativeKey.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                        ? assetRelativeKey[..^5]
+                        : assetRelativeKey;
+                    break;
 
                 case EditorHostBridge.AssetPreviewKind.Avatar:
-                    return new EditorHostBridge.AssetPreviewRequest
-                    {
-                        RequestKey = requestKey,
-                        Kind = kind,
-                        AvatarMeshKey = assetRelativeKey,
-                        Width = size,
-                        Height = size
-                    };
+                    avatarMeshKey = assetRelativeKey;
+                    break;
 
                 case EditorHostBridge.AssetPreviewKind.AnimationClip:
                     {
+                        assetFilePath = fullPath;
+
+                        if (!string.IsNullOrWhiteSpace(avatarMeshKeyOverride))
+                        {
+                            avatarMeshKey = avatarMeshKeyOverride;
+                            break;
+                        }
+
                         List<string> vrmKeys = CollectAssetKeys("*.vrm", false)
                             .Where(k => string.Equals(Path.GetExtension(k), ".vrm", StringComparison.OrdinalIgnoreCase))
                             .ToList();
 
                         string clipDirectory = Path.GetDirectoryName(assetRelativeKey) ?? string.Empty;
-                        string clipAvatarMeshKey =
+                        avatarMeshKey =
                             vrmKeys.FirstOrDefault(k => string.Equals(Path.GetDirectoryName(k), clipDirectory, StringComparison.OrdinalIgnoreCase))
                             ?? vrmKeys.FirstOrDefault()
                             ?? string.Empty;
-
-                        return new EditorHostBridge.AssetPreviewRequest
-                        {
-                            RequestKey = requestKey,
-                            Kind = kind,
-                            AssetFilePath = fullPath,
-                            AvatarMeshKey = clipAvatarMeshKey,
-                            Width = size,
-                            Height = size
-                        };
+                        break;
                     }
 
                 default:
-                    return new EditorHostBridge.AssetPreviewRequest
-                    {
-                        RequestKey = requestKey,
-                        Kind = kind,
-                        AssetFilePath = fullPath,
-                        Width = size,
-                        Height = size
-                    };
+                    assetFilePath = fullPath;
+                    break;
             }
+
+            return new EditorHostBridge.AssetPreviewRequest
+            {
+                RequestKey = requestKey,
+                Kind = kind,
+                MaterialKey = materialKey,
+                AssetFilePath = assetFilePath,
+                AvatarMeshKey = avatarMeshKey,
+                Width = width,
+                Height = height,
+                ViewerSessionKey = viewerSessionKey,
+                Sequence = sequence,
+                ViewYawDegrees = viewYawDegrees,
+                ViewPitchDegrees = viewPitchDegrees,
+                ViewZoom = viewZoom,
+                AnimationTimeSeconds = animationTimeSeconds
+            };
         }
 
         public void PresentAssetPreviews()
@@ -168,6 +173,12 @@ namespace LimitlessSquareEngine.Editor
 
             foreach (EditorHostBridge.AssetPreviewResult result in results)
             {
+                if (!string.IsNullOrEmpty(result.ViewerSessionKey))
+                {
+                    ApplyRenderViewerPreviewResult(result);
+                    continue;
+                }
+
                 _assetPreviewPendingKeys.Remove(result.RequestKey);
 
                 if (result.Frame == null || result.Frame.Width <= 0 || result.Frame.Height <= 0)

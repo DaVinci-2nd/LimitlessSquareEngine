@@ -203,6 +203,8 @@ namespace LimitlessSquareEngine
         static ConcurrentQueue<Action> _editorHostActionQueue = new ConcurrentQueue<Action>();
         static ConcurrentQueue<EditorHostBridge.AssetPreviewRequest> _editorAssetPreviewRequestQueue = new ConcurrentQueue<EditorHostBridge.AssetPreviewRequest>();
         static ConcurrentQueue<EditorHostBridge.AssetPreviewResult> _editorAssetPreviewResultQueue = new ConcurrentQueue<EditorHostBridge.AssetPreviewResult>();
+        static readonly object _editorRenderViewerRequestLock = new object();
+        static EditorHostBridge.AssetPreviewRequest? _editorRenderViewerRequest;
         private static readonly object _editorFrameSync = new object();
         private static byte[]? _editorLatestFramePixels;
         private static int _editorLatestFrameWidth;
@@ -1701,7 +1703,86 @@ namespace LimitlessSquareEngine
                         results.Add(result);
 
                     return results;
-                });
+                },
+                request => QueueEditorRenderViewerPreviewCore(request),
+                GetAudioPreviewWaveformCore,
+                PlayAudioPreviewCore,
+                StopAudioPreviewCore,
+                GetAudioPreviewPositionCore,
+                IsAudioPreviewPlayingCore,
+                SetAudioPreviewVolumeCore,
+                SetAudioPreviewPositionCore);
+        }
+
+        static void QueueEditorRenderViewerPreviewCore(EditorHostBridge.AssetPreviewRequest request)
+        {
+            lock (_editorRenderViewerRequestLock)
+            {
+                _editorRenderViewerRequest = request;
+            }
+        }
+
+        static EditorHostBridge.AssetPreviewRequest? TakeEditorRenderViewerRequestCore()
+        {
+            lock (_editorRenderViewerRequestLock)
+            {
+                EditorHostBridge.AssetPreviewRequest? request = _editorRenderViewerRequest;
+                _editorRenderViewerRequest = null;
+                return request;
+            }
+        }
+
+        static EditorHostBridge.AudioPreviewWaveform? GetAudioPreviewWaveformCore(string filePath, int pointCount)
+        {
+            if (_audio == null)
+                return null;
+
+            float[]? samples = _audio.LoadPreviewWaveform(filePath, pointCount, out double durationSeconds, out int sampleRate, out int channels);
+
+            if (samples == null)
+                return null;
+
+            return new EditorHostBridge.AudioPreviewWaveform
+            {
+                Samples = samples,
+                DurationSeconds = durationSeconds,
+                SampleRate = sampleRate,
+                Channels = channels
+            };
+        }
+
+        static string PlayAudioPreviewCore(string filePath, float volume)
+        {
+            if (_audio == null)
+                return string.Empty;
+
+            _audio.RegisterAudioFile(filePath, filePath);
+            return _audio.PlayNonSpatial(filePath, volume, 1f, 0f);
+        }
+
+        static void StopAudioPreviewCore(string sourceId)
+        {
+            _audio?.Stop(sourceId);
+        }
+
+        static float GetAudioPreviewPositionCore(string sourceId)
+        {
+            return _audio?.GetPosition(sourceId) ?? 0f;
+        }
+
+        static bool IsAudioPreviewPlayingCore(string sourceId)
+        {
+            return _audio?.IsPlaying(sourceId) ?? false;
+        }
+
+        static void SetAudioPreviewVolumeCore(string sourceId, float volume)
+        {
+            _audio?.SetVolume(sourceId, volume);
+        }
+
+        static void SetAudioPreviewPositionCore(string sourceId, float seconds)
+        {
+            _audio?.SetPosition(sourceId, seconds);
         }
 
         static void UnbindEditorHostBridge()
@@ -2484,7 +2565,7 @@ namespace LimitlessSquareEngine
             if (_isEditorMode)
             {
                 CaptureEditorFrameCore();
-                _graphics?.ProcessAssetPreviewQueue(_editorAssetPreviewRequestQueue, _editorAssetPreviewResultQueue);
+                _graphics?.ProcessAssetPreviewQueue(_editorAssetPreviewRequestQueue, _editorAssetPreviewResultQueue, TakeEditorRenderViewerRequestCore);
             }
             else
             {

@@ -57,6 +57,14 @@ namespace LimitlessSquareEngine
         private static Func<PrefabData, SceneData, string?, string?, string?>? _instantiatePrefab;
         private static Action<AssetPreviewRequest>? _queueAssetPreview;
         private static Func<List<AssetPreviewResult>>? _consumeAssetPreviewResults;
+        private static Action<AssetPreviewRequest>? _queueRenderViewerPreview;
+        private static Func<string, int, AudioPreviewWaveform?>? _getAudioPreviewWaveform;
+        private static Func<string, float, string>? _playAudioPreview;
+        private static Action<string>? _stopAudioPreview;
+        private static Func<string, float>? _getAudioPreviewPosition;
+        private static Func<string, bool>? _isAudioPreviewPlaying;
+        private static Action<string, float>? _setAudioPreviewVolume;
+        private static Action<string, float>? _setAudioPreviewPosition;
 
         internal static void Bind(
             Func<EditorHostBootstrapInfo> bootstrapInfoProvider,
@@ -105,7 +113,15 @@ namespace LimitlessSquareEngine
             Func<List<SceneObject>, List<SceneObject>> collectPrefabObjects,
             Func<PrefabData, SceneData, string?, string?, string?> instantiatePrefab,
             Action<AssetPreviewRequest> queueAssetPreview,
-            Func<List<AssetPreviewResult>> consumeAssetPreviewResults)
+            Func<List<AssetPreviewResult>> consumeAssetPreviewResults,
+            Action<AssetPreviewRequest> queueRenderViewerPreview,
+            Func<string, int, AudioPreviewWaveform?> getAudioPreviewWaveform,
+            Func<string, float, string> playAudioPreview,
+            Action<string> stopAudioPreview,
+            Func<string, float> getAudioPreviewPosition,
+            Func<string, bool> isAudioPreviewPlaying,
+            Action<string, float> setAudioPreviewVolume,
+            Action<string, float> setAudioPreviewPosition)
         {
             _bootstrapInfoProvider = bootstrapInfoProvider;
             _setRenderWindowVisible = setRenderWindowVisible;
@@ -154,6 +170,14 @@ namespace LimitlessSquareEngine
             _instantiatePrefab = instantiatePrefab;
             _queueAssetPreview = queueAssetPreview;
             _consumeAssetPreviewResults = consumeAssetPreviewResults;
+            _queueRenderViewerPreview = queueRenderViewerPreview;
+            _getAudioPreviewWaveform = getAudioPreviewWaveform;
+            _playAudioPreview = playAudioPreview;
+            _stopAudioPreview = stopAudioPreview;
+            _getAudioPreviewPosition = getAudioPreviewPosition;
+            _isAudioPreviewPlaying = isAudioPreviewPlaying;
+            _setAudioPreviewVolume = setAudioPreviewVolume;
+            _setAudioPreviewPosition = setAudioPreviewPosition;
         }
 
         internal static void Unbind()
@@ -205,6 +229,14 @@ namespace LimitlessSquareEngine
             _instantiatePrefab = null;
             _queueAssetPreview = null;
             _consumeAssetPreviewResults = null;
+            _queueRenderViewerPreview = null;
+            _getAudioPreviewWaveform = null;
+            _playAudioPreview = null;
+            _stopAudioPreview = null;
+            _getAudioPreviewPosition = null;
+            _isAudioPreviewPlaying = null;
+            _setAudioPreviewVolume = null;
+            _setAudioPreviewPosition = null;
         }
 
         public static void SetSceneObjectLocalPosition(string sceneId, string objectId, Double3 value)
@@ -611,6 +643,85 @@ namespace LimitlessSquareEngine
             return _consumeAssetPreviewResults();
         }
 
+        public static void QueueRenderViewerPreview(AssetPreviewRequest request)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            if (string.IsNullOrWhiteSpace(request.RequestKey))
+                throw new ArgumentException("[X] Render viewer preview request key cannot be null or empty.", nameof(request));
+
+            if (_queueRenderViewerPreview == null)
+                throw new InvalidOperationException("[X] Editor host bridge is not bound.");
+
+            _queueRenderViewerPreview(request);
+        }
+
+        public static AudioPreviewWaveform? GetAudioPreviewWaveform(string filePath, int pointCount)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("[X] Audio file path cannot be null or empty.", nameof(filePath));
+
+            if (_getAudioPreviewWaveform == null)
+                return null;
+
+            return _getAudioPreviewWaveform(filePath, pointCount);
+        }
+
+        public static string PlayAudioPreview(string filePath, float volume)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("[X] Audio file path cannot be null or empty.", nameof(filePath));
+
+            if (_playAudioPreview == null)
+                return string.Empty;
+
+            return _playAudioPreview(filePath, volume);
+        }
+
+        public static void StopAudioPreview(string sourceId)
+        {
+            if (string.IsNullOrWhiteSpace(sourceId))
+                return;
+
+            if (_stopAudioPreview == null)
+                return;
+
+            _stopAudioPreview(sourceId);
+        }
+
+        public static float GetAudioPreviewPosition(string sourceId)
+        {
+            if (string.IsNullOrWhiteSpace(sourceId) || _getAudioPreviewPosition == null)
+                return 0f;
+
+            return _getAudioPreviewPosition(sourceId);
+        }
+
+        public static bool IsAudioPreviewPlaying(string sourceId)
+        {
+            if (string.IsNullOrWhiteSpace(sourceId) || _isAudioPreviewPlaying == null)
+                return false;
+
+            return _isAudioPreviewPlaying(sourceId);
+        }
+
+        public static void SetAudioPreviewVolume(string sourceId, float volume)
+        {
+            if (string.IsNullOrWhiteSpace(sourceId) || _setAudioPreviewVolume == null)
+                return;
+
+            _setAudioPreviewVolume(sourceId, volume);
+        }
+
+        public static void SetAudioPreviewPosition(string sourceId, float seconds)
+        {
+            if (string.IsNullOrWhiteSpace(sourceId) || _setAudioPreviewPosition == null)
+                return;
+
+            _setAudioPreviewPosition(sourceId, seconds);
+        }
+
         public static AnimationClipData? LoadAnimationClip(string filePath)
         {
             if (string.IsNullOrWhiteSpace(filePath))
@@ -758,12 +869,30 @@ namespace LimitlessSquareEngine
             public string AvatarMeshKey { get; init; } = "";
             public int Width { get; init; } = 128;
             public int Height { get; init; } = 128;
+            public string ViewerSessionKey { get; init; } = "";
+            public int Sequence { get; init; }
+            public double? ViewYawDegrees { get; init; }
+            public double? ViewPitchDegrees { get; init; }
+            public double? ViewZoom { get; init; }
+            public double? AnimationTimeSeconds { get; init; }
         }
 
         public sealed class AssetPreviewResult
         {
             public string RequestKey { get; init; } = "";
             public EditorRenderedFrame? Frame { get; init; }
+            public string ViewerSessionKey { get; init; } = "";
+            public int Sequence { get; init; }
+            public double AnimationDurationSeconds { get; init; }
+            public double AnimationTimeSeconds { get; init; }
+        }
+
+        public sealed class AudioPreviewWaveform
+        {
+            public float[] Samples { get; init; } = Array.Empty<float>();
+            public double DurationSeconds { get; init; }
+            public int SampleRate { get; init; }
+            public int Channels { get; init; }
         }
     }
 }

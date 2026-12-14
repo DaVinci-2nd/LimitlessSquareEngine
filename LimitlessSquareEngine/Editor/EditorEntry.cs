@@ -93,6 +93,7 @@ namespace LimitlessSquareEngine.Editor
                 EditorHostBridge.RunRenderFrame();
                 window.PresentLatestFrame();
                 window.PresentAssetPreviews();
+                window.TickRenderViewer();
             };
 
             window.Closed += (_, _) =>

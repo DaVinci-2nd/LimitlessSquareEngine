@@ -463,6 +463,102 @@ namespace LimitlessSquareEngine.Engine
             return 0f;
         }
 
+        public float[]? LoadPreviewWaveform(string filePath, int pointCount, out double durationSeconds, out int sampleRate, out int channels)
+        {
+            durationSeconds = 0.0;
+            sampleRate = 0;
+            channels = 0;
+
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+                return null;
+
+            try
+            {
+                byte[] fileBytes = File.ReadAllBytes(filePath);
+                string ext = Path.GetExtension(filePath).ToLowerInvariant();
+
+                WavDecoder.WavData wavData;
+                if (ext == ".wav")
+                {
+                    wavData = WavDecoder.Decode(fileBytes);
+                    if (wavData.BitsPerSample == 32)
+                        wavData = ConvertWav32To16(wavData);
+                }
+                else if (ext == ".ogg")
+                {
+                    wavData = DecodeOgg(fileBytes);
+                }
+                else if (ext == ".mp3")
+                {
+                    wavData = DecodeMp3(fileBytes);
+                }
+                else
+                {
+                    return null;
+                }
+
+                if (wavData.Channels <= 0 || wavData.SampleRate <= 0 || wavData.TotalSamples <= 0)
+                    return null;
+
+                int bytesPerSample = wavData.BitsPerSample / 8;
+                int frameStride = bytesPerSample * wavData.Channels;
+                if (bytesPerSample <= 0 || frameStride <= 0)
+                    return null;
+
+                int availableFrames = wavData.PcmBytes.Length / frameStride;
+                if (availableFrames <= 0)
+                    return null;
+
+                sampleRate = wavData.SampleRate;
+                channels = wavData.Channels;
+                durationSeconds = (double)wavData.TotalSamples / wavData.SampleRate;
+
+                int points = Math.Clamp(pointCount, 16, 1024);
+                float[] waveform = new float[points];
+
+                for (int point = 0; point < points; point++)
+                {
+                    int startFrame = (int)((long)point * availableFrames / points);
+                    int endFrame = (int)((long)(point + 1) * availableFrames / points);
+
+                    if (endFrame <= startFrame)
+                        endFrame = Math.Min(availableFrames, startFrame + 1);
+
+                    float peak = 0f;
+
+                    for (int frame = startFrame; frame < endFrame; frame++)
+                    {
+                        for (int channel = 0; channel < wavData.Channels; channel++)
+                        {
+                            int offset = frame * frameStride + channel * bytesPerSample;
+                            float value;
+
+                            if (wavData.BitsPerSample == 8)
+                                value = (wavData.PcmBytes[offset] - 128) / 128f;
+                            else if (wavData.BitsPerSample == 16)
+                                value = BitConverter.ToInt16(wavData.PcmBytes, offset) / 32768f;
+                            else if (wavData.BitsPerSample == 32)
+                                value = BitConverter.ToSingle(wavData.PcmBytes, offset);
+                            else
+                                value = 0f;
+
+                            float magnitude = MathF.Abs(value);
+                            if (magnitude > peak)
+                                peak = magnitude;
+                        }
+                    }
+
+                    waveform[point] = Math.Clamp(peak, 0f, 1f);
+                }
+
+                return waveform;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         public void SetListener(string sceneId, string objectId, AudioListenerSettings settings,
             Double3 worldPosition, DQuaternion worldRotation, Double3 worldVelocity)
         {

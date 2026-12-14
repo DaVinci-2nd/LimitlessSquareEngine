@@ -16,39 +16,54 @@ namespace LimitlessSquareEngine
         private const string AssetPreviewKeyLightObjectId = "__lse_asset_preview_key_light__";
         private const string AssetPreviewFillLightObjectId = "__lse_asset_preview_fill_light__";
         private const string AssetPreviewMeshObjectId = "__lse_asset_preview_mesh__";
+        private const int AssetPreviewMaxFramebufferCacheCount = 4;
+        private const int AssetPreviewParseCacheCapacity = 8;
 
-        private uint _assetPreviewFramebuffer;
-        private uint _assetPreviewColorTexture;
-        private uint _assetPreviewDepthTexture;
-        private int _assetPreviewFramebufferWidth;
-        private int _assetPreviewFramebufferHeight;
+        private sealed class AssetPreviewFramebufferResources
+        {
+            public uint Framebuffer { get; init; }
+            public uint ColorTexture { get; init; }
+            public uint DepthTexture { get; init; }
+        }
+
+        private readonly Dictionary<long, AssetPreviewFramebufferResources> _assetPreviewFramebuffers = new();
+        private readonly List<long> _assetPreviewFramebufferOrder = new();
+        private readonly Dictionary<string, (long Ticks, PrefabData Data)> _assetPreviewPrefabCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (long Ticks, AnimationClipData Data)> _assetPreviewAnimationCache = new(StringComparer.OrdinalIgnoreCase);
 
         private uint _scenePassTargetFramebuffer;
         private int _assetPreviewViewportWidth;
         private int _assetPreviewViewportHeight;
 
-        private void EnsureAssetPreviewResources(int width, int height)
+        private AssetPreviewFramebufferResources EnsureAssetPreviewResources(int width, int height)
         {
-            if (_assetPreviewFramebuffer != 0 &&
-                _assetPreviewColorTexture != 0 &&
-                _assetPreviewDepthTexture != 0 &&
-                _assetPreviewFramebufferWidth == width &&
-                _assetPreviewFramebufferHeight == height)
+            long cacheKey = ((long)width << 32) | (uint)height;
+
+            if (_assetPreviewFramebuffers.TryGetValue(cacheKey, out AssetPreviewFramebufferResources? cached))
+                return cached;
+
+            while (_assetPreviewFramebuffers.Count >= AssetPreviewMaxFramebufferCacheCount && _assetPreviewFramebufferOrder.Count > 0)
             {
-                return;
+                long evictKey = _assetPreviewFramebufferOrder[0];
+                _assetPreviewFramebufferOrder.RemoveAt(0);
+
+                if (!_assetPreviewFramebuffers.TryGetValue(evictKey, out AssetPreviewFramebufferResources? evicted))
+                    continue;
+
+                if (evicted.Framebuffer != 0)
+                    _gl.DeleteFramebuffer(evicted.Framebuffer);
+
+                if (evicted.ColorTexture != 0)
+                    _gl.DeleteTexture(evicted.ColorTexture);
+
+                if (evicted.DepthTexture != 0)
+                    _gl.DeleteTexture(evicted.DepthTexture);
+
+                _assetPreviewFramebuffers.Remove(evictKey);
             }
 
-            if (_assetPreviewFramebuffer != 0)
-                _gl.DeleteFramebuffer(_assetPreviewFramebuffer);
-
-            if (_assetPreviewColorTexture != 0)
-                _gl.DeleteTexture(_assetPreviewColorTexture);
-
-            if (_assetPreviewDepthTexture != 0)
-                _gl.DeleteTexture(_assetPreviewDepthTexture);
-
-            _assetPreviewColorTexture = _gl.GenTexture();
-            _gl.BindTexture(TextureTarget.Texture2D, _assetPreviewColorTexture);
+            uint colorTexture = _gl.GenTexture();
+            _gl.BindTexture(TextureTarget.Texture2D, colorTexture);
 
             byte[] emptyColor = new byte[width * height * 4];
 
@@ -68,23 +83,23 @@ namespace LimitlessSquareEngine
             _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
             _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
 
-            _assetPreviewDepthTexture = CreatePostProcessDepthTexture(width, height);
+            uint depthTexture = CreatePostProcessDepthTexture(width, height);
 
-            _assetPreviewFramebuffer = _gl.GenFramebuffer();
-            _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _assetPreviewFramebuffer);
+            uint framebuffer = _gl.GenFramebuffer();
+            _gl.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer);
 
             _gl.FramebufferTexture2D(
                 FramebufferTarget.Framebuffer,
                 FramebufferAttachment.ColorAttachment0,
                 TextureTarget.Texture2D,
-                _assetPreviewColorTexture,
+                colorTexture,
                 0);
 
             _gl.FramebufferTexture2D(
                 FramebufferTarget.Framebuffer,
                 FramebufferAttachment.DepthStencilAttachment,
                 TextureTarget.Texture2D,
-                _assetPreviewDepthTexture,
+                depthTexture,
                 0);
 
             _gl.DrawBuffer(GLEnum.ColorAttachment0);
@@ -97,15 +112,58 @@ namespace LimitlessSquareEngine
             _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
             _gl.BindTexture(TextureTarget.Texture2D, 0);
 
-            _assetPreviewFramebufferWidth = width;
-            _assetPreviewFramebufferHeight = height;
+            AssetPreviewFramebufferResources resources = new AssetPreviewFramebufferResources
+            {
+                Framebuffer = framebuffer,
+                ColorTexture = colorTexture,
+                DepthTexture = depthTexture
+            };
+
+            _assetPreviewFramebuffers[cacheKey] = resources;
+            _assetPreviewFramebufferOrder.Add(cacheKey);
+            return resources;
         }
 
         public void ProcessAssetPreviewQueue(
             ConcurrentQueue<EditorHostBridge.AssetPreviewRequest> requests,
-            ConcurrentQueue<EditorHostBridge.AssetPreviewResult> results)
+            ConcurrentQueue<EditorHostBridge.AssetPreviewResult> results,
+            Func<EditorHostBridge.AssetPreviewRequest?>? takeRenderViewerRequest = null)
         {
-            if (requests == null || results == null || requests.IsEmpty)
+            if (results == null)
+                return;
+
+            if (takeRenderViewerRequest != null)
+            {
+                EditorHostBridge.AssetPreviewRequest? viewerRequest = takeRenderViewerRequest();
+
+                if (viewerRequest != null && !string.IsNullOrWhiteSpace(viewerRequest.RequestKey))
+                {
+                    EditorRenderedFrame? viewerFrame = null;
+                    double viewerAnimationDuration = 0.0;
+                    double viewerAnimationTime = 0.0;
+
+                    try
+                    {
+                        viewerFrame = RenderAssetPreview(viewerRequest, out viewerAnimationDuration, out viewerAnimationTime);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[!] Asset preview '{viewerRequest.RequestKey}' failed: {ex.Message}");
+                    }
+
+                    results.Enqueue(new EditorHostBridge.AssetPreviewResult
+                    {
+                        RequestKey = viewerRequest.RequestKey,
+                        Frame = viewerFrame,
+                        ViewerSessionKey = viewerRequest.ViewerSessionKey,
+                        Sequence = viewerRequest.Sequence,
+                        AnimationDurationSeconds = viewerAnimationDuration,
+                        AnimationTimeSeconds = viewerAnimationTime
+                    });
+                }
+            }
+
+            if (requests == null || requests.IsEmpty)
                 return;
 
             int budget = 2;
@@ -116,10 +174,12 @@ namespace LimitlessSquareEngine
                     continue;
 
                 EditorRenderedFrame? frame = null;
+                double animationDuration = 0.0;
+                double animationTime = 0.0;
 
                 try
                 {
-                    frame = RenderAssetPreview(request);
+                    frame = RenderAssetPreview(request, out animationDuration, out animationTime);
                 }
                 catch (Exception ex)
                 {
@@ -129,13 +189,23 @@ namespace LimitlessSquareEngine
                 results.Enqueue(new EditorHostBridge.AssetPreviewResult
                 {
                     RequestKey = request.RequestKey,
-                    Frame = frame
+                    Frame = frame,
+                    ViewerSessionKey = request.ViewerSessionKey,
+                    Sequence = request.Sequence,
+                    AnimationDurationSeconds = animationDuration,
+                    AnimationTimeSeconds = animationTime
                 });
             }
         }
 
-        private EditorRenderedFrame? RenderAssetPreview(EditorHostBridge.AssetPreviewRequest request)
+        private EditorRenderedFrame? RenderAssetPreview(
+            EditorHostBridge.AssetPreviewRequest request,
+            out double animationDurationSeconds,
+            out double animationTimeSeconds)
         {
+            animationDurationSeconds = 0.0;
+            animationTimeSeconds = 0.0;
+
             if (!_isInitialized)
                 Initialize();
 
@@ -144,13 +214,15 @@ namespace LimitlessSquareEngine
             int width = Math.Clamp(request.Width, 8, 512);
             int height = Math.Clamp(request.Height, 8, 512);
 
-            EnsureAssetPreviewResources(width, height);
+            AssetPreviewFramebufferResources previewTarget = EnsureAssetPreviewResources(width, height);
 
             List<SceneRenderObjectSnapshot> snapshots = new List<SceneRenderObjectSnapshot>();
             Avatar? clipAvatar = null;
             AnimationClipData? clipData = null;
             double fieldOfViewDegrees = 40.0;
             double viewPitchDegrees = 12.0;
+            double viewYawDegrees = 0.0;
+            double viewZoom = 1.0;
 
             switch (request.Kind)
             {
@@ -181,7 +253,26 @@ namespace LimitlessSquareEngine
                         if (string.IsNullOrWhiteSpace(request.AssetFilePath) || !File.Exists(request.AssetFilePath))
                             return null;
 
-                        PrefabData? prefab = Prefab.ParsePrefabFile(request.AssetFilePath);
+                        long prefabTicks = File.GetLastWriteTimeUtc(request.AssetFilePath).Ticks;
+                        PrefabData? prefab;
+
+                        if (_assetPreviewPrefabCache.TryGetValue(request.AssetFilePath, out (long Ticks, PrefabData Data) cachedPrefab) &&
+                            cachedPrefab.Ticks == prefabTicks)
+                        {
+                            prefab = cachedPrefab.Data;
+                        }
+                        else
+                        {
+                            prefab = Prefab.ParsePrefabFile(request.AssetFilePath);
+
+                            if (prefab != null)
+                            {
+                                if (_assetPreviewPrefabCache.Count >= AssetPreviewParseCacheCapacity)
+                                    _assetPreviewPrefabCache.Clear();
+
+                                _assetPreviewPrefabCache[request.AssetFilePath] = (prefabTicks, prefab);
+                            }
+                        }
 
                         if (prefab == null || prefab.Objects.Count == 0)
                             return null;
@@ -287,20 +378,39 @@ namespace LimitlessSquareEngine
                             if (string.IsNullOrWhiteSpace(request.AssetFilePath) || !File.Exists(request.AssetFilePath))
                                 return null;
 
-                            if (string.Equals(Path.GetExtension(request.AssetFilePath), ".vrma", StringComparison.OrdinalIgnoreCase))
-                            {
-                                if (!VrmaConverter.TryConvert(request.AssetFilePath, out AnimationClipData? convertedClip, out _))
-                                    return null;
+                            long clipTicks = File.GetLastWriteTimeUtc(request.AssetFilePath).Ticks;
 
-                                clipData = convertedClip;
-                            }
-                            else if (!AnimationJson.TryLoadClip(request.AssetFilePath, out AnimationClipData? loadedClip, out _))
+                            if (_assetPreviewAnimationCache.TryGetValue(request.AssetFilePath, out (long Ticks, AnimationClipData Data) cachedClip) &&
+                                cachedClip.Ticks == clipTicks)
                             {
-                                return null;
+                                clipData = cachedClip.Data;
                             }
                             else
                             {
-                                clipData = loadedClip;
+                                AnimationClipData parsedClip;
+
+                                if (string.Equals(Path.GetExtension(request.AssetFilePath), ".vrma", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    if (!VrmaConverter.TryConvert(request.AssetFilePath, out AnimationClipData? convertedClip, out _) || convertedClip == null)
+                                        return null;
+
+                                    parsedClip = convertedClip;
+                                }
+                                else if (!AnimationJson.TryLoadClip(request.AssetFilePath, out AnimationClipData? loadedClip, out _) || loadedClip == null)
+                                {
+                                    return null;
+                                }
+                                else
+                                {
+                                    parsedClip = loadedClip;
+                                }
+
+                                clipData = parsedClip;
+
+                                if (_assetPreviewAnimationCache.Count >= AssetPreviewParseCacheCapacity)
+                                    _assetPreviewAnimationCache.Clear();
+
+                                _assetPreviewAnimationCache[request.AssetFilePath] = (clipTicks, parsedClip);
                             }
                         }
 
@@ -324,6 +434,15 @@ namespace LimitlessSquareEngine
                 default:
                     return null;
             }
+
+            if (request.ViewYawDegrees.HasValue)
+                viewYawDegrees = request.ViewYawDegrees.Value;
+
+            if (request.ViewPitchDegrees.HasValue)
+                viewPitchDegrees = Math.Clamp(request.ViewPitchDegrees.Value, -85.0, 85.0);
+
+            if (request.ViewZoom.HasValue)
+                viewZoom = Math.Clamp(request.ViewZoom.Value, 0.2, 5.0);
 
             Vector3 focusMin = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
             Vector3 focusMax = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
@@ -370,7 +489,7 @@ namespace LimitlessSquareEngine
                 focusRadiusWorld = 0.55;
 
             double pitchRadians = viewPitchDegrees * Math.PI / 180.0;
-            double yawRadians = 180.0 * Math.PI / 180.0;
+            double yawRadians = viewYawDegrees * Math.PI / 180.0;
             double forwardX = Math.Sin(yawRadians) * Math.Cos(pitchRadians);
             double forwardY = -Math.Sin(pitchRadians);
             double forwardZ = Math.Cos(yawRadians) * Math.Cos(pitchRadians);
@@ -383,7 +502,7 @@ namespace LimitlessSquareEngine
                 enginePitch * 180.0 / Math.PI,
                 engineYaw * 180.0 / Math.PI,
                 engineRoll * 180.0 / Math.PI));
-            double cameraDistance = focusRadiusWorld / Math.Sin(fieldOfViewDegrees * Math.PI / 360.0) * 1.15;
+            double cameraDistance = focusRadiusWorld / Math.Sin(fieldOfViewDegrees * Math.PI / 360.0) * 1.15 / viewZoom;
             Double3 cameraPosition = new Double3(
                 focusCenter.X - forwardX * cameraDistance,
                 focusCenter.Y - forwardY * cameraDistance,
@@ -467,7 +586,7 @@ namespace LimitlessSquareEngine
                     },
                     World = new SceneWorldState(
                         Double3.Zero,
-                        DQuaternion.FromEulerDegrees(new Double3(-40.0, 35.0, 0.0)),
+                        DQuaternion.FromEulerDegrees(new Double3(-30.0, 0.0, 30.0)),
                         Double3.One),
                     Active = true,
                     Visible = true
@@ -486,7 +605,7 @@ namespace LimitlessSquareEngine
                     },
                     World = new SceneWorldState(
                         Double3.Zero,
-                        DQuaternion.FromEulerDegrees(new Double3(15.0, -40.0, 0.0)),
+                        DQuaternion.FromEulerDegrees(new Double3(-10.0, 0.0, -35.0)),
                         Double3.One),
                     Active = true,
                     Visible = true
@@ -516,7 +635,7 @@ namespace LimitlessSquareEngine
                 _backgroundColor = new Vector4(0f, 0f, 0f, 0f);
                 _assetPreviewViewportWidth = width;
                 _assetPreviewViewportHeight = height;
-                _scenePassTargetFramebuffer = _assetPreviewFramebuffer;
+                _scenePassTargetFramebuffer = previewTarget.Framebuffer;
 
                 if (clipData != null && clipAvatar != null)
                 {
@@ -602,7 +721,14 @@ namespace LimitlessSquareEngine
                     clipPose.ResetToRest();
 
                     AnimationClipRuntime clipRuntime = AnimationClipRuntime.Create(request.RequestKey, posedClip);
-                    clipRuntime.Sample(clipRuntime.Duration * 0.5, false, clipPose, resolveBoneIndex, resolveBoneRest);
+                    double clipDuration = clipRuntime.Duration;
+                    double clipSampleTime = request.AnimationTimeSeconds.HasValue
+                        ? Math.Clamp(request.AnimationTimeSeconds.Value, 0.0, clipDuration)
+                        : clipDuration * 0.5;
+
+                    animationDurationSeconds = clipDuration;
+                    animationTimeSeconds = clipSampleTime;
+                    clipRuntime.Sample(clipSampleTime, false, clipPose, resolveBoneIndex, resolveBoneRest);
 
                     for (int boneIndex = 0; boneIndex < clipPose.BoneCount && boneIndex < posedAvatar.Skeleton.Bones.Count; boneIndex++)
                     {
@@ -639,7 +765,7 @@ namespace LimitlessSquareEngine
 
                 _renderQueue.Clear();
 
-                _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _assetPreviewFramebuffer);
+                _gl.BindFramebuffer(FramebufferTarget.Framebuffer, previewTarget.Framebuffer);
                 _gl.Viewport(0, 0, (uint)width, (uint)height);
                 _gl.ColorMask(true, true, true, true);
                 _gl.DepthMask(true);
@@ -650,7 +776,7 @@ namespace LimitlessSquareEngine
                 if (_sceneCommandsScratch.Count > 0)
                     ExecuteScenePass(_sceneCommandsScratch);
 
-                _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _assetPreviewFramebuffer);
+                _gl.BindFramebuffer(FramebufferTarget.Framebuffer, previewTarget.Framebuffer);
                 _gl.ReadBuffer(GLEnum.ColorAttachment0);
 
                 byte[] pixels = new byte[width * height * 4];
