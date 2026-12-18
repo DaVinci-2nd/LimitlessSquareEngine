@@ -65,7 +65,30 @@ namespace LimitlessSquareEngine.Engine
         public static void Remove(string sceneId, string objectId)
         {
             if (_terrains.TryRemove(BuildKey(sceneId, objectId), out Terrain? terrain))
+            {
                 terrain.Streamer.Clear();
+                terrain.Voxel.Clear();
+            }
+        }
+
+        public static void RemoveScene(string sceneId)
+        {
+            if (string.IsNullOrWhiteSpace(sceneId))
+                return;
+
+            string prefix = sceneId + "::";
+
+            foreach (string key in _terrains.Keys)
+            {
+                if (!key.StartsWith(prefix, StringComparison.Ordinal))
+                    continue;
+
+                if (_terrains.TryRemove(key, out Terrain? terrain))
+                {
+                    terrain.Streamer.Clear();
+                    terrain.Voxel.Clear();
+                }
+            }
         }
 
         // 每帧推进所有地形

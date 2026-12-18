@@ -2010,6 +2010,10 @@ namespace LimitlessSquareEngine.Engine
 
         private static void EnsureAvatarBonesPersisted(SceneData scene, string filePath)
         {
+            List<SceneObject> existingBones = scene.Objects
+                .Where(o => string.Equals(o.Type, "Bone", StringComparison.Ordinal))
+                .ToList();
+
             scene.Objects.RemoveAll(o => string.Equals(o.Type, "Bone", StringComparison.Ordinal));
 
             var byId = scene.Objects
@@ -2039,11 +2043,41 @@ namespace LimitlessSquareEngine.Engine
                 if (avatar == null)
                     continue;
 
+                string boneIdPrefix = obj.Id + "__bone_";
+                List<SceneObject> avatarExistingBones = existingBones
+                    .Where(o => !string.IsNullOrWhiteSpace(o.Id) &&
+                                o.Id.StartsWith(boneIdPrefix, StringComparison.Ordinal))
+                    .ToList();
+
                 SceneObject?[] boneSources = new SceneObject?[avatar.Skeleton.Bones.Count];
 
                 for (int i = 0; i < avatar.Skeleton.Bones.Count; i++)
                 {
                     AvatarBone bone = avatar.Skeleton.Bones[i];
+
+                    SceneObject? existingBone = null;
+
+                    for (int j = 0; j < avatarExistingBones.Count; j++)
+                    {
+                        SceneObject candidate = avatarExistingBones[j];
+
+                        if (string.IsNullOrWhiteSpace(candidate.Id) || usedIds.Contains(candidate.Id))
+                            continue;
+
+                        if (!string.Equals(candidate.Name, bone.Name, StringComparison.Ordinal))
+                            continue;
+
+                        existingBone = candidate;
+                        break;
+                    }
+
+                    if (existingBone != null)
+                    {
+                        usedIds.Add(existingBone.Id);
+                        scene.Objects.Add(existingBone);
+                        boneSources[i] = existingBone;
+                        continue;
+                    }
 
                     string boneId = BuildBoneObjectId(obj.Id, bone.Name);
                     int suffix = 1;
@@ -2062,9 +2096,9 @@ namespace LimitlessSquareEngine.Engine
                             ParentId = bone.ParentIndex >= 0
                                 ? BuildBoneObjectId(obj.Id, avatar.Skeleton.Bones[bone.ParentIndex].Name)
                                 : obj.Id,
-                            LocalPosition = bone.LocalPosition,
-                            LocalRotation = bone.LocalRotation,
-                            LocalScale = bone.LocalScale,
+                            LocalPosition = bone.RestPosition,
+                            LocalRotation = bone.RestRotation.ToEulerDegrees(),
+                            LocalScale = bone.RestScale,
                             LocalRotationQuaternion = bone.RestRotation
                         },
                         Data = JsonSerializer.Serialize(new Dictionary<string, string>
@@ -2119,6 +2153,8 @@ namespace LimitlessSquareEngine.Engine
 
         public static void UnloadScene(string sceneId)
         {
+            TerrainManager.RemoveScene(sceneId);
+            WaterManager.RemoveScene(sceneId);
             Physics.RemoveScene(sceneId);
             Animator.RemoveScene(sceneId);
             Program.RemoveSceneScripts(sceneId);
@@ -2131,6 +2167,9 @@ namespace LimitlessSquareEngine.Engine
 
         public static void ClearAllScenes()
         {
+            TerrainManager.ClearAll();
+            WaterManager.ClearAll();
+
             foreach (string sceneId in _loadedScenes.Keys.ToArray())
                 _boundGraphics?.RemoveSceneCache(sceneId);
 
@@ -2148,6 +2187,8 @@ namespace LimitlessSquareEngine.Engine
 
         public static void RemoveScene(string sceneId)
         {
+            TerrainManager.RemoveScene(sceneId);
+            WaterManager.RemoveScene(sceneId);
             Animator.RemoveScene(sceneId);
             Program.RemoveSceneScripts(sceneId);
             _loadedScenes.TryRemove(sceneId, out _);

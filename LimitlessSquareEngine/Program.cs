@@ -1624,6 +1624,7 @@ namespace LimitlessSquareEngine
                 {
                     _graphics?.ClearSceneContours(sceneId);
                 }),
+                enabled => QueueEditorHostAction(() => Physics.AvatarPhysicsEnabled = enabled),
                 paused => QueueEditorHostAction(() => SetRuntimePausedCore(paused)), GetRuntimePausedCore,
                 () => QueueEditorHostAction(StepRuntimeFrameCore),
                 folderPath => QueueEditorHostAction(() => SetGameStartupFolderCore(folderPath)),
@@ -1632,6 +1633,22 @@ namespace LimitlessSquareEngine
                 {
                     _graphics?.SetGizmoState(worldPos, mode, hoveredAxis, visible);
                 }),
+                (sceneId, objectId) =>
+                {
+                    SceneObject? obj = Scene.GetSceneObject(sceneId, objectId);
+                    SceneTransform? transform = obj?.Transform;
+
+                    if (transform == null)
+                        return null;
+
+                    return new SceneTransform
+                    {
+                        ParentId = transform.ParentId,
+                        LocalPosition = transform.LocalPosition,
+                        LocalRotation = transform.LocalRotationQuaternion?.ToEulerDegrees() ?? transform.LocalRotation,
+                        LocalScale = transform.LocalScale
+                    };
+                },
                 (sceneId, objectId) => Scene.GetPosition(sceneId, objectId),
                 (sceneId, objectId, worldDelta) => Scene.WorldDeltaToLocalDelta(sceneId, objectId, worldDelta),
                 () => _graphics?.GizmoSceneView ?? System.Numerics.Matrix4x4.Identity,

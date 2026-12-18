@@ -78,6 +78,7 @@ namespace LimitlessSquareEngine.Editor
         private readonly List<SceneData> _sceneRedoStack = new List<SceneData>();
         private bool _isApplyingSceneHistory;
         private bool _sceneHasUnsavedChanges;
+        private bool _isAvatarPhysicsPreviewEnabled;
 
         private SceneObject? _selectedSceneObject;
         private bool _isUpdatingSceneInspector;
@@ -279,6 +280,7 @@ namespace LimitlessSquareEngine.Editor
             ProjectFilesSlot.Content = CreatePlaceholder("未选择项目文件夹");
             BottomDockSlot.Content = CreatePlaceholder("未选择文件夹");
             ToolbarSlot.Content = CreateTopMenuBar();
+            EditorHostBridge.SetAvatarPhysicsEnabled(_isAvatarPhysicsPreviewEnabled);
 
             Content = BuildLayout();
 
@@ -1123,9 +1125,14 @@ namespace LimitlessSquareEngine.Editor
                         _gizmoDragActive = true;
                         _gizmoDragHandle = hit;
                         _gizmoDragLastMouse = point.Position;
-                        _gizmoDragStartLocalPos = _selectedSceneObject.Transform!.LocalPosition;
-                        _gizmoDragStartLocalRot = _selectedSceneObject.Transform!.LocalRotation;
-                        _gizmoDragStartLocalScale = _selectedSceneObject.Transform!.LocalScale;
+
+                        SceneTransform? dragTransform = IsAvatarPhysicsPreviewBone(_selectedSceneObject)
+                            ? EditorHostBridge.GetSceneObjectLocalTransform(EditorPreviewSceneId, _selectedSceneObject.Id)
+                            : null;
+
+                        _gizmoDragStartLocalPos = dragTransform?.LocalPosition ?? _selectedSceneObject.Transform!.LocalPosition;
+                        _gizmoDragStartLocalRot = dragTransform?.LocalRotation ?? _selectedSceneObject.Transform!.LocalRotation;
+                        _gizmoDragStartLocalScale = dragTransform?.LocalScale ?? _selectedSceneObject.Transform!.LocalScale;
                         EditorHostBridge.SetGizmoDrag(true, (int)hit);
                         e.Pointer.Capture(_sceneHost);
                         e.Handled = true;
@@ -1173,10 +1180,10 @@ namespace LimitlessSquareEngine.Editor
                 _gizmoDragActive = false;
                 _gizmoDragHandle = GizmoHandle.None;
                 EditorHostBridge.SetGizmoDrag(false, -1);
-                if (_selectedSceneObject != null)
+                if (_selectedSceneObject != null && !IsAvatarPhysicsPreviewBone(_selectedSceneObject))
                 {
                     BeginSceneParameterChange();
-                    PersistSceneObjectChanges(_selectedSceneObject, false);
+                    PersistSceneObjectChanges(_selectedSceneObject, false, false);
                 }
                 e.Handled = true;
                 return;
@@ -2850,10 +2857,45 @@ namespace LimitlessSquareEngine.Editor
             panel.Children.Add(CreateGizmoModeButton("⟳", "旋转", GizmoMode.Rotate));
             panel.Children.Add(CreateGizmoModeButton("◻", "缩放", GizmoMode.Scale));
             panel.Children.Add(CreateGizmoModeButton("☐", "变换", GizmoMode.Transform));
+            panel.Children.Add(CreateInlineBoolToggle(
+                "物理预览",
+                () => _isAvatarPhysicsPreviewEnabled,
+                ApplyAvatarPhysicsPreviewEnabled));
 
             RefreshGizmoModeButtonHighlights(panel);
 
             return panel;
+        }
+
+        private bool ApplyAvatarPhysicsPreviewEnabled(bool enabled)
+        {
+            if (_isAvatarPhysicsPreviewEnabled == enabled)
+                return true;
+
+            _isAvatarPhysicsPreviewEnabled = enabled;
+            EditorHostBridge.SetAvatarPhysicsEnabled(enabled);
+
+            if (_currentTreeScene == null ||
+                string.IsNullOrWhiteSpace(_currentTreeCopyPath) ||
+                string.IsNullOrWhiteSpace(_currentPreviewScenePath))
+                return true;
+
+            _currentPreviewScene = BuildPreviewScene(_currentTreeScene);
+            RefreshCurrentPreviewCameraId();
+            SaveSceneData(_currentPreviewScenePath, _currentPreviewScene);
+
+            EditorHostBridge.ReloadSceneById(EditorPreviewSceneId);
+            ApplyPreviewCameraEditorStateToRuntime();
+            StartSceneOpenForceRefresh();
+
+            return true;
+        }
+
+        private bool IsAvatarPhysicsPreviewBone(SceneObject? obj)
+        {
+            return _isAvatarPhysicsPreviewEnabled &&
+                obj != null &&
+                string.Equals(obj.Type, "Bone", StringComparison.Ordinal);
         }
 
         private Button CreateGizmoModeButton(string text, string toolTip, GizmoMode mode)
@@ -3236,12 +3278,18 @@ namespace LimitlessSquareEngine.Editor
                 () => obj.Transform!.LocalPosition,
                 value =>
                 {
+                    if (IsAvatarPhysicsPreviewBone(obj))
+                    {
+                        EditorHostBridge.SetSceneObjectLocalPosition(EditorPreviewSceneId, obj.Id, value);
+                        return true;
+                    }
+
                     if (Double3Equals(obj.Transform!.LocalPosition, value))
                         return true;
 
                     BeginSceneParameterChange();
                     obj.Transform!.LocalPosition = value;
-                    return PersistSceneObjectChanges(obj, false);
+                    return PersistSceneObjectChanges(obj, false, false);
                 }));
 
             root.Children.Add(CreateVector3PropertyEditor(
@@ -3249,12 +3297,18 @@ namespace LimitlessSquareEngine.Editor
                 () => obj.Transform!.LocalRotation,
                 value =>
                 {
+                    if (IsAvatarPhysicsPreviewBone(obj))
+                    {
+                        EditorHostBridge.SetSceneObjectLocalRotation(EditorPreviewSceneId, obj.Id, value);
+                        return true;
+                    }
+
                     if (Double3Equals(obj.Transform!.LocalRotation, value))
                         return true;
 
                     BeginSceneParameterChange();
                     obj.Transform!.LocalRotation = value;
-                    return PersistSceneObjectChanges(obj, false);
+                    return PersistSceneObjectChanges(obj, false, false);
                 }));
 
             root.Children.Add(CreateVector3PropertyEditor(
@@ -3262,12 +3316,18 @@ namespace LimitlessSquareEngine.Editor
                 () => obj.Transform!.LocalScale,
                 value =>
                 {
+                    if (IsAvatarPhysicsPreviewBone(obj))
+                    {
+                        EditorHostBridge.SetSceneObjectLocalScale(EditorPreviewSceneId, obj.Id, value);
+                        return true;
+                    }
+
                     if (Double3Equals(obj.Transform!.LocalScale, value))
                         return true;
 
                     BeginSceneParameterChange();
                     obj.Transform!.LocalScale = value;
-                    return PersistSceneObjectChanges(obj, false);
+                    return PersistSceneObjectChanges(obj, false, false);
                 }));
 
             root.Children.Add(CreateInspectorSectionHeader("参数"));
@@ -6614,7 +6674,7 @@ void main()
             return result;
         }
 
-        private bool PersistSceneObjectChanges(SceneObject target, bool refreshSceneTree)
+        private bool PersistSceneObjectChanges(SceneObject target, bool refreshSceneTree, bool rebuildPreview = true)
         {
             if (_currentTreeScene == null ||
                 string.IsNullOrWhiteSpace(_currentTreeCopyPath) ||
@@ -6631,9 +6691,29 @@ void main()
             RefreshCurrentPreviewCameraId();
             SaveSceneData(_currentPreviewScenePath, _currentPreviewScene);
 
-            EditorHostBridge.ReloadSceneById(EditorPreviewSceneId);
-            ApplyPreviewCameraEditorStateToRuntime();
-            StartSceneOpenForceRefresh();
+            if (rebuildPreview)
+            {
+                EditorHostBridge.ReloadSceneById(EditorPreviewSceneId);
+                ApplyPreviewCameraEditorStateToRuntime();
+                StartSceneOpenForceRefresh();
+            }
+            else if (target.Transform != null)
+            {
+                EditorHostBridge.SetSceneObjectLocalPosition(
+                    EditorPreviewSceneId,
+                    target.Id,
+                    target.Transform.LocalPosition);
+
+                EditorHostBridge.SetSceneObjectLocalRotation(
+                    EditorPreviewSceneId,
+                    target.Id,
+                    target.Transform.LocalRotation);
+
+                EditorHostBridge.SetSceneObjectLocalScale(
+                    EditorPreviewSceneId,
+                    target.Id,
+                    target.Transform.LocalScale);
+            }
 
             if (refreshSceneTree)
             {
@@ -8586,7 +8666,9 @@ void main()
 
             EditorHostBridge.SetSceneObjectLocalPosition(
                 EditorPreviewSceneId, _selectedSceneObject.Id, newLocalPos);
-            _selectedSceneObject.Transform!.LocalPosition = newLocalPos;
+
+            if (!IsAvatarPhysicsPreviewBone(_selectedSceneObject))
+                _selectedSceneObject.Transform!.LocalPosition = newLocalPos;
         }
 
         private void ApplyRotateDrag(SNVec2 screenDelta)
@@ -8649,7 +8731,9 @@ void main()
 
             EditorHostBridge.SetSceneObjectLocalRotation(
                 EditorPreviewSceneId, _selectedSceneObject.Id, newLocalRot);
-            _selectedSceneObject.Transform!.LocalRotation = newLocalRot;
+
+            if (!IsAvatarPhysicsPreviewBone(_selectedSceneObject))
+                _selectedSceneObject.Transform!.LocalRotation = newLocalRot;
         }
 
         private void ApplyScaleAxisDrag(SNVec2 screenDelta)
@@ -8708,7 +8792,9 @@ void main()
 
             EditorHostBridge.SetSceneObjectLocalScale(
                 EditorPreviewSceneId, _selectedSceneObject.Id, newLocalScale);
-            _selectedSceneObject.Transform!.LocalScale = newLocalScale;
+
+            if (!IsAvatarPhysicsPreviewBone(_selectedSceneObject))
+                _selectedSceneObject.Transform!.LocalScale = newLocalScale;
         }
 
         private void ApplyScaleUniformDrag(SNVec2 screenDelta)
@@ -8748,7 +8834,9 @@ void main()
 
             EditorHostBridge.SetSceneObjectLocalScale(
                 EditorPreviewSceneId, _selectedSceneObject.Id, newLocalScale);
-            _selectedSceneObject.Transform!.LocalScale = newLocalScale;
+
+            if (!IsAvatarPhysicsPreviewBone(_selectedSceneObject))
+                _selectedSceneObject.Transform!.LocalScale = newLocalScale;
         }
 
         private static SNVec2 WorldToNdc(SNVec3 renderPos, SNMat4 view, SNMat4 proj)

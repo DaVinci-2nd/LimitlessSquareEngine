@@ -32,6 +32,8 @@ namespace LimitlessSquareEngine.Engine
 
         public static double SpringBoneRateScale { get; set; } = 1.0;
 
+        public static bool AvatarPhysicsEnabled { get; set; } = true;
+
         internal static void SetMeshColliderTriangleResolver(
             MeshColliderTriangleResolver resolver)
         {
@@ -168,10 +170,25 @@ namespace LimitlessSquareEngine.Engine
             {
                 ScenePhysicsRuntime physics = pair.Value;
 
-                DiscoverAvatars(physics);
+                if (!AvatarPhysicsEnabled)
+                {
+                    if (physics.Avatars.Count > 0)
+                    {
+                        ClearAvatarPhysics(physics);
+                        physics.AvatarsDiscoveryComplete = false;
+                        physics.AvatarsDiscoveryNodeCount = -1;
+                    }
 
-                if (physics.OrderedPhysicsNodes.Count == 0 && physics.Avatars.Count == 0)
-                    continue;
+                    if (physics.OrderedPhysicsNodes.Count == 0)
+                        continue;
+                }
+                else
+                {
+                    DiscoverAvatars(physics);
+
+                    if (physics.OrderedPhysicsNodes.Count == 0 && physics.Avatars.Count == 0)
+                        continue;
+                }
 
                 if (physics.SkipFirstPhysicsStep)
                 {
@@ -181,6 +198,7 @@ namespace LimitlessSquareEngine.Engine
                 }
 
                 bool springBonesPerFrame =
+                    AvatarPhysicsEnabled &&
                     physics.Avatars.Count > 0 &&
                     SpringBoneStepMode == AvatarSpringBoneStepMode.PerFrame;
 
@@ -197,7 +215,7 @@ namespace LimitlessSquareEngine.Engine
                 {
                     PushDirtySceneTransformsToPhysics(physics);
                     WakeBodiesUnderForce(physics);
-                    if (!springBonesPerFrame)
+                    if (!springBonesPerFrame && AvatarPhysicsEnabled)
                         StepAvatarPhysics(physics, fixedDeltaTime);
                     ApplyRootMotionBoost(physics, fixedDeltaTime);
                     physics.World.Step(fixedDeltaTime, false);

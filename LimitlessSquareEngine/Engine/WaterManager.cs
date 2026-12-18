@@ -64,6 +64,23 @@ namespace LimitlessSquareEngine.Engine
                 water.Streamer.Clear();
         }
 
+        public static void RemoveScene(string sceneId)
+        {
+            if (string.IsNullOrWhiteSpace(sceneId))
+                return;
+
+            string prefix = sceneId + "::";
+
+            foreach (string key in _waters.Keys)
+            {
+                if (!key.StartsWith(prefix, StringComparison.Ordinal))
+                    continue;
+
+                if (_waters.TryRemove(key, out Water? water))
+                    water.Streamer.Clear();
+            }
+        }
+
         public static void TickAll()
         {
             foreach (SceneData scene in Scene.GetLoadedScenes())

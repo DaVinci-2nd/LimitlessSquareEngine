@@ -25,6 +25,7 @@ namespace LimitlessSquareEngine
         private static Func<int, int, RenderedMeshRaycastHit>? _raycastRenderedMeshAtPixel;
         private static Action<string, string, bool, float, float, float, float>? _setSceneObjectContour;
         private static Action<string>? _clearSceneContours;
+        private static Action<bool>? _setAvatarPhysicsEnabled;
         private static Action<bool>? _setRuntimePaused;
         private static Func<bool>? _getRuntimePaused;
         private static Action<string, string, Double3>? _setSceneObjectLocalScale;
@@ -32,6 +33,7 @@ namespace LimitlessSquareEngine
         private static Action<string>? _setGameStartupFolder;
         private static Func<string>? _getGameStartupFolder;
         private static Action<Double3, int, int, bool>? _setGizmoState;
+        private static Func<string, string, SceneTransform?>? _getSceneObjectLocalTransform;
         private static Func<string, string, Double3>? _getSceneObjectWorldPosition;
         private static Func<string, string, Double3, Double3>? _worldDeltaToLocalDelta;
         private static Func<Matrix4x4>? _getCameraView;
@@ -83,12 +85,14 @@ namespace LimitlessSquareEngine
             Func<int, int, RenderedMeshRaycastHit> raycastRenderedMeshAtPixel,
             Action<string, string, bool, float, float, float, float> setSceneObjectContour,
             Action<string> clearSceneContours,
+            Action<bool> setAvatarPhysicsEnabled,
             Action<bool> setRuntimePaused,
             Func<bool> getRuntimePaused,
             Action stepRuntimeFrame,
             Action<string> setGameStartupFolder,
             Func<string> getGameStartupFolder,
             Action<Double3, int, int, bool> setGizmoState,
+            Func<string, string, SceneTransform?> getSceneObjectLocalTransform,
             Func<string, string, Double3> getSceneObjectWorldPosition,
             Func<string, string, Double3, Double3> worldDeltaToLocalDelta,
             Func<Matrix4x4> getCameraView,
@@ -139,12 +143,14 @@ namespace LimitlessSquareEngine
             _raycastRenderedMeshAtPixel = raycastRenderedMeshAtPixel;
             _setSceneObjectContour = setSceneObjectContour;
             _clearSceneContours = clearSceneContours;
+            _setAvatarPhysicsEnabled = setAvatarPhysicsEnabled;
             _setRuntimePaused = setRuntimePaused;
             _getRuntimePaused = getRuntimePaused;
             _stepRuntimeFrame = stepRuntimeFrame;
             _setGameStartupFolder = setGameStartupFolder;
             _getGameStartupFolder = getGameStartupFolder;
             _setGizmoState = setGizmoState;
+            _getSceneObjectLocalTransform = getSceneObjectLocalTransform;
             _getSceneObjectWorldPosition = getSceneObjectWorldPosition;
             _worldDeltaToLocalDelta = worldDeltaToLocalDelta;
             _getCameraView = getCameraView;
@@ -198,12 +204,14 @@ namespace LimitlessSquareEngine
             _raycastRenderedMeshAtPixel = null;
             _setSceneObjectContour = null;
             _clearSceneContours = null;
+            _setAvatarPhysicsEnabled = null;
             _setRuntimePaused = null;
             _getRuntimePaused = null;
             _stepRuntimeFrame = null;
             _setGameStartupFolder = null;
             _getGameStartupFolder = null;
             _setGizmoState = null;
+            _getSceneObjectLocalTransform = null;
             _getSceneObjectWorldPosition = null;
             _worldDeltaToLocalDelta = null;
             _getCameraView = null;
@@ -348,6 +356,14 @@ namespace LimitlessSquareEngine
             return _bootstrapInfoProvider();
         }
 
+        public static void SetAvatarPhysicsEnabled(bool enabled)
+        {
+            if (_setAvatarPhysicsEnabled == null)
+                throw new InvalidOperationException("[X] Editor host bridge is not bound.");
+
+            _setAvatarPhysicsEnabled(enabled);
+        }
+
         public static void SetRuntimePaused(bool paused)
         {
             if (_setRuntimePaused == null)
@@ -468,6 +484,20 @@ namespace LimitlessSquareEngine
                 throw new InvalidOperationException("[X] Editor host bridge is not bound.");
 
             _setGizmoState(worldPos, mode, hoveredAxis, visible);
+        }
+
+        public static SceneTransform? GetSceneObjectLocalTransform(string sceneId, string objectId)
+        {
+            if (string.IsNullOrWhiteSpace(sceneId))
+                throw new ArgumentException("[X] Scene ID cannot be null or empty.", nameof(sceneId));
+
+            if (string.IsNullOrWhiteSpace(objectId))
+                throw new ArgumentException("[X] Object ID cannot be null or empty.", nameof(objectId));
+
+            if (_getSceneObjectLocalTransform == null)
+                throw new InvalidOperationException("[X] Editor host bridge is not bound.");
+
+            return _getSceneObjectLocalTransform(sceneId, objectId);
         }
 
         public static Double3 GetSceneObjectWorldPosition(string sceneId, string objectId)
